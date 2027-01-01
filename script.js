@@ -1,254 +1,162 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const sphere = document.getElementById('sphere');
-    const modalBackdrop = document.getElementById('modal-backdrop');
-    const modal = document.getElementById('modal');
-    const modalImg = document.getElementById('modal-img');
-    const textOverlay = document.getElementById('text-overlay');
+    const $ = (id) => document.getElementById(id);
+    const sphere = $('sphere'), backdrop = $('modal-backdrop'), modal = $('modal'),
+          modalImg = $('modal-img'), textOverlay = $('text-overlay');
 
-    // CONFIGURACIÓN PRINCIPAL
-    const totalPuntos = 450;         // Total de puntos en la esfera
-    const cantidadFotosReales = 400; // Cantidad de fotos en /fotos (el resto serán espacios vacíos)
+    const totalPuntos = 450;
+    const cantidadFotos = 87;   // Súbelo cuando agregues fotos (88.webp, 89.webp...)
+    const calma = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const items = [];
-    let isPaused = false;
-    let isTouchLocked = false;
-    let radioEsfera = calcularRadio();
+    let abierta = null;          // número de foto abierta
+    let angleY = 0, tilt = 0, inercia = 0;
+    let arrastre = null, seArrastro = false;
 
-    function calcularRadio() {
-        const dimensionMinima = Math.min(window.innerWidth, window.innerHeight);
-        return Math.min(dimensionMinima * 0.36, 360);
-    }
+    const radio = () => Math.min(Math.min(innerWidth, innerHeight) * 0.38, 380);
+    const posicionar = () => {
+        const r = radio();
+        items.forEach(p => p.el.style.transform =
+            `rotateY(${p.ry}deg) rotateX(${p.rx}deg) translateZ(${r}px)`);
+    };
 
-    function mezclarArray(arr) {
-        for (let i = arr.length - 1; i > 0; i--) {
+    function mezclar(a) {
+        for (let i = a.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
-            [arr[i], arr[j]] = [arr[j], arr[i]];
+            [a[i], a[j]] = [a[j], a[i]];
         }
-        return arr;
+        return a;
     }
 
-    function posicionarPuntos() {
-        items.forEach((item) => {
-            item.element.style.transform =
-                `rotateY(${item.rotateYBase}deg) rotateX(${item.rotateXBase}deg) translateZ(${radioEsfera}px)`;
-        });
-    }
+    // ---------- Puntos ----------
+    const numeros = mezclar(Array.from({ length: totalPuntos }, (_, i) => i < cantidadFotos ? i + 1 : 0));
 
-    function convertirEnEspacioVacio(data) {
-        data.hasPhoto = false;
-        data.imgSrc = null;
-        data.element.classList.add('empty-slot');
-        data.inner.innerHTML = '';
-    }
-
-    function asignarImagenAPunto(data, src) {
-        data.hasPhoto = true;
-        data.imgSrc = src;
-        data.element.classList.remove('empty-slot');
-        data.inner.innerHTML = '';
-
-        const img = document.createElement('img');
-        img.src = src;
-        img.alt = '';
-        img.decoding = 'async';
-        img.addEventListener('error', () => {
-            convertirEnEspacioVacio(data);
-        });
-        data.inner.appendChild(img);
-    }
-
-    function abrirModalFoto(imgSrc, desdeToque = false) {
-        modal.classList.remove('empty-mode');
-        modalImg.src = imgSrc;
-        modalBackdrop.classList.add('active');
-        isPaused = true;
-
-        if (desdeToque) {
-            isTouchLocked = true;
-            modalBackdrop.classList.add('touch-active');
-        }
-    }
-
-    function abrirModalVacio(desdeToque = false) {
-        modal.classList.add('empty-mode');
-        modalBackdrop.classList.add('active');
-        isPaused = true;
-
-        if (desdeToque) {
-            isTouchLocked = true;
-            modalBackdrop.classList.add('touch-active');
-        }
-    }
-
-    function cerrarModal() {
-        modalBackdrop.classList.remove('active', 'touch-active');
-        modal.classList.remove('empty-mode');
-        isPaused = false;
-        isTouchLocked = false;
-    }
-
-    modalBackdrop.addEventListener('click', () => {
-        if (isTouchLocked) cerrarModal();
-    });
-
-    document.addEventListener('keydown', (e) => {
-        if (isTouchLocked && e.key === 'Escape') cerrarModal();
-    });
-
-    // =========================================
-    // 1. CREAR POSICIONES ORDENADAS + FOTOS Y ESPACIOS AL AZAR
-    // =========================================
-    const posiciones = [];
-    for (let i = 0; i < totalPuntos; i++) {
-        const phi = Math.acos(1 - (2 * (i + 0.5)) / totalPuntos);
+    numeros.forEach((n, i) => {
+        const phi = Math.acos(1 - 2 * (i + 0.5) / totalPuntos);
         const theta = Math.PI * (1 + Math.sqrt(5)) * i;
-        posiciones.push({ phi, theta });
-    }
-    mezclarArray(posiciones);
-
-    const slots = [];
-    for (let i = 0; i < totalPuntos; i++) {
-        slots.push(i < cantidadFotosReales ? `fotos/${i + 1}.webp` : null);
-    }
-    mezclarArray(slots);
-
-    const fragment = document.createDocumentFragment();
-
-    for (let i = 0; i < totalPuntos; i++) {
-        const item = document.createElement('div');
-        item.className = 'thumbnail';
-
+        const el = document.createElement('div');
+        el.className = 'thumbnail' + (n ? '' : ' empty-slot');
         const inner = document.createElement('div');
         inner.className = 'thumb-inner';
-        item.appendChild(inner);
-        fragment.appendChild(item);
+        el.appendChild(inner);
 
-        const { phi, theta } = posiciones[i];
-        const src = slots[i];
-
-        const data = {
-            element: item,
-            inner: inner,
-            phi: phi,
-            theta: theta,
-            sinPhi: Math.sin(phi),
-            rotateXBase: (phi * 180 / Math.PI) - 90,
-            rotateYBase: theta * 180 / Math.PI,
-            hasPhoto: false,
-            imgSrc: null,
-            lastOpacity: -1,
-            lastPointer: ''
-        };
-
-        if (src) {
-            asignarImagenAPunto(data, src);
-        } else {
-            convertirEnEspacioVacio(data);
+        if (n) {
+            const img = new Image();
+            img.alt = '';
+            img.decoding = 'async';
+            img.draggable = false;
+            // Si falta la miniatura, usa la foto original
+            img.onerror = () => { img.onerror = null; img.src = `fotos/${n}.webp`; };
+            img.src = `miniaturas/${n}.webp`;
+            inner.appendChild(img);
         }
 
-        items.push(data);
-
-        // Escritorio (Hover)
-        item.addEventListener('mouseenter', () => {
-            if (isTouchLocked) return;
-            if (data.hasPhoto) {
-                abrirModalFoto(data.imgSrc, false);
-            } else {
-                abrirModalVacio(false);
-            }
-        });
-
-        item.addEventListener('mouseleave', () => {
-            if (isTouchLocked) return;
-            cerrarModal();
-        });
-
-        // Celulares / Tablets (Toque)
-        item.addEventListener('click', (e) => {
+        el.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (data.hasPhoto) {
-                abrirModalFoto(data.imgSrc, true);
-            } else {
-                abrirModalVacio(true);
-            }
+            if (!seArrastro) abrir(n);
         });
+
+        sphere.appendChild(el);
+        items.push({ el, theta, sinPhi: Math.sin(phi), ry: theta * 180 / Math.PI, rx: phi * 180 / Math.PI - 90, op: -1 });
+    });
+    posicionar();
+    addEventListener('resize', posicionar);
+
+    // ---------- Visor ----------
+    function abrir(n) {
+        abierta = n;
+        modal.classList.toggle('empty-mode', !n);
+        if (n) {
+            modalImg.src = `fotos/${n}.webp`;
+            $('counter').textContent = `${n} de ${cantidadFotos}`;
+        }
+        backdrop.classList.add('active');
+        textOverlay.style.visibility = 'hidden';
     }
+    function cerrar() {
+        abierta = null;
+        backdrop.classList.remove('active');
+        textOverlay.style.visibility = '';
+    }
+    const pasar = (d) => { if (abierta) abrir((abierta - 1 + d + cantidadFotos) % cantidadFotos + 1); };
 
-    sphere.appendChild(fragment);
-    posicionarPuntos();
-
-    let resizeTimeout;
-    window.addEventListener('resize', () => {
-        clearTimeout(resizeTimeout);
-        resizeTimeout = setTimeout(() => {
-            radioEsfera = calcularRadio();
-            posicionarPuntos();
-        }, 120);
+    $('prev').onclick = () => pasar(-1);
+    $('next').onclick = () => pasar(1);
+    $('close').onclick = cerrar;
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) cerrar(); });
+    document.addEventListener('keydown', (e) => {
+        if (abierta === null) return;
+        if (e.key === 'Escape') cerrar();
+        if (e.key === 'ArrowLeft') pasar(-1);
+        if (e.key === 'ArrowRight') pasar(1);
     });
 
-    function easeInOutSine(t) {
-        return -(Math.cos(Math.PI * t) - 1) / 2;
-    }
+    let inicioX = null;
+    modal.addEventListener('pointerdown', (e) => inicioX = e.clientX);
+    modal.addEventListener('pointerup', (e) => {
+        if (inicioX !== null && Math.abs(e.clientX - inicioX) > 50) pasar(e.clientX < inicioX ? 1 : -1);
+        inicioX = null;
+    });
 
-    // =========================================
-    // 2. BUCLE DE ANIMACIÓN OPTIMIZADO
-    // =========================================
-    let lastTime = performance.now();
-    let elapsedTime = 0;
-    let angleY = 0;
+    // ---------- Girar arrastrando ----------
+    const escena = document.querySelector('.scene');
+    escena.addEventListener('pointerdown', (e) => {
+        arrastre = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY };
+        seArrastro = false;
+        inercia = 0;
+    });
+    addEventListener('pointermove', (e) => {
+        if (!arrastre) return;
+        if (Math.hypot(e.clientX - arrastre.x0, e.clientY - arrastre.y0) > 8) seArrastro = true;
+        if (!seArrastro) return;
+        inercia = (e.clientX - arrastre.x) * 0.005;
+        angleY += inercia;
+        tilt = Math.max(-60, Math.min(60, tilt - (e.clientY - arrastre.y) * 0.25));
+        arrastre.x = e.clientX;
+        arrastre.y = e.clientY;
+        $('hint').classList.add('oculto');
+    });
+    const soltar = () => arrastre = null;
+    addEventListener('pointerup', soltar);
+    addEventListener('pointercancel', soltar);
 
-    function animateSphere(currentTime) {
-        const deltaTime = Math.min(currentTime - lastTime, 50);
-        lastTime = currentTime;
+    // ---------- Animación ----------
+    const suave = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+    let antes = performance.now(), tiempo = 0;
 
-        if (!isPaused) {
-            elapsedTime += deltaTime;
-            angleY += deltaTime * 0.00014;
+    function animar(ahora) {
+        const dt = Math.min(ahora - antes, 50);
+        antes = ahora;
 
-            const angleYDeg = angleY * (180 / Math.PI);
-            sphere.style.transform = `rotateY(${angleYDeg}deg)`;
-
-            // Ciclo: 2s Media luna -> 2s Apertura -> 20s Esfera -> 2s Cierre (Total 26s)
-            const durationCycle = 26000;
-            const cycleTime = elapsedTime % durationCycle;
-            let threshold = 0.6;
-
-            if (cycleTime < 2000) {
-                threshold = 0.6;
-            } else if (cycleTime < 4000) {
-                const progress = easeInOutSine((cycleTime - 2000) / 2000);
-                threshold = 0.6 - (2.0 * progress);
-            } else if (cycleTime < 24000) {
-                threshold = -1.4;
-            } else {
-                const progress = easeInOutSine((cycleTime - 24000) / 2000);
-                threshold = -1.4 + (2.0 * progress);
+        if (abierta === null) {
+            tiempo += dt;
+            if (!arrastre) {
+                angleY += (calma ? 0 : dt * 0.00014) + inercia;
+                inercia *= 0.94;
             }
+            sphere.style.transform = `rotateX(${tilt}deg) rotateY(${angleY}rad)`;
 
-            const edgeWidth = 0.4;
+            // 2s media luna, 2s apertura, 20s esfera, 2s cierre
+            const c = tiempo % 26000;
+            let umbral = -1.4;
+            if (!calma) {
+                if (c < 2000) umbral = 0.6;
+                else if (c < 4000) umbral = 0.6 - 2 * suave((c - 2000) / 2000);
+                else if (c >= 24000) umbral = -1.4 + 2 * suave((c - 24000) / 2000);
+            }
+            // Mientras se arrastra se ve la esfera completa
+            if (arrastre && seArrastro) umbral = -1.4;
 
-            for (let i = 0; i < items.length; i++) {
-                const item = items[i];
-                const nx = item.sinPhi * Math.sin(item.theta + angleY);
-
-                let opacity = (nx - threshold) / edgeWidth;
-                if (opacity < 0) opacity = 0;
-                else if (opacity > 1) opacity = 1;
-
-                if (Math.abs(opacity - item.lastOpacity) > 0.015) {
-                    item.lastOpacity = opacity;
-                    item.element.style.opacity = opacity.toFixed(2);
-                }
-
-                const pointerState = opacity > 0.05 ? 'auto' : 'none';
-                if (pointerState !== item.lastPointer) {
-                    item.lastPointer = pointerState;
-                    item.element.style.pointerEvents = pointerState;
+            for (const p of items) {
+                const nx = p.sinPhi * Math.sin(p.theta + angleY);
+                const op = Math.max(0, Math.min(1, (nx - umbral) / 0.4));
+                if (Math.abs(op - p.op) > 0.015) {
+                    p.op = op;
+                    p.el.style.opacity = op.toFixed(2);
+                    p.el.style.pointerEvents = op > 0.05 ? 'auto' : 'none';
                 }
             }
         }
-
-        requestAnimationFrame(animateSphere);
+        requestAnimationFrame(animar);
     }
 
     // =========================================
@@ -338,9 +246,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // INICIO
-    requestAnimationFrame(animateSphere);
+    requestAnimationFrame(animar);
     setTimeout(playTextAnimation, 2500);
+    setTimeout(() => $('hint').classList.add('oculto'), 9000);
     document.addEventListener('pointerdown', desbloquearAudio);
     document.addEventListener('keydown', desbloquearAudio);
     iniciarMusica();
